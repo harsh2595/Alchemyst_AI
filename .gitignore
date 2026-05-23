@@ -1,0 +1,13 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform/terraform.tfvars
+ansible/inventory.ini
+.ssh/
+quickstart/workers/caller-worker/node_modules/
+quickstart/workers/caller-worker/dist/
+quickstart/workers/inference-worker/.venv/
+__pycache__/
+quickstart/data/
+.codex
+.agents

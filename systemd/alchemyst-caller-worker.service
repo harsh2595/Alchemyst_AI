@@ -1,0 +1,18 @@
+[Unit]
+Description=Alchemyst TypeScript caller worker
+Wants=network-online.target alchemyst-iii-engine.service
+After=network-online.target alchemyst-iii-engine.service
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/alchemyst/quickstart/workers/caller-worker
+EnvironmentFile=/etc/alchemyst/caller-worker.env
+ExecStart=/usr/bin/npm run start
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,275 @@
+---
+- name: Install common packages
+  hosts: all
+  become: true
+  tasks:
+    - name: Refresh apt cache and install base tools
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - git
+          - unzip
+          - jq
+          - rsync
+          - build-essential
+          - python3
+          - python3-pip
+          - python3-venv
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Create application root
+      ansible.builtin.file:
+        path: "{{ app_root }}"
+        state: directory
+        owner: "{{ service_user }}"
+        group: "{{ service_group }}"
+        mode: "0755"
+
+    - name: Create environment directory
+      ansible.builtin.file:
+        path: /etc/alchemyst
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+- name: Configure private caller worker and iii engine
+  hosts: caller_worker
+  become: true
+  tasks:
+    - name: Install iii CLI for the service user
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if [ ! -x "$HOME/.local/bin/iii" ] && [ ! -x "$HOME/.iii/bin/iii" ]; then
+          curl -fsSL {{ iii_install_url }} | sh -s -- {{ iii_version }}
+        fi
+      args:
+        executable: /bin/bash
+      become_user: "{{ service_user }}"
+      changed_when: false
+
+    - name: Publish iii binary in /usr/local/bin
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if [ -x /home/{{ service_user }}/.local/bin/iii ]; then
+          install -m 0755 /home/{{ service_user }}/.local/bin/iii /usr/local/bin/iii
+        elif [ -x /home/{{ service_user }}/.iii/bin/iii ]; then
+          install -m 0755 /home/{{ service_user }}/.iii/bin/iii /usr/local/bin/iii
+        else
+          III_PATH="$(command -v iii)"
+          install -m 0755 "$III_PATH" /usr/local/bin/iii
+        fi
+      args:
+        executable: /bin/bash
+        creates: /usr/local/bin/iii
+
+    - name: Add NodeSource repository
+      ansible.builtin.shell: |
+        set -euo pipefail
+        curl -fsSL https://deb.nodesource.com/setup_{{ node_major_version }}.x | bash -
+      args:
+        executable: /bin/bash
+        creates: /etc/apt/sources.list.d/nodesource.list
+
+    - name: Install Node.js
+      ansible.builtin.apt:
+        name: nodejs
+        state: present
+        update_cache: true
+
+    - name: Sync quickstart project
+      ansible.posix.synchronize:
+        src: ../quickstart/
+        dest: "{{ quickstart_dir }}/"
+        delete: true
+        use_ssh_args: true
+        owner: false
+        group: false
+        rsync_opts:
+          - "--exclude=workers/caller-worker/node_modules/"
+          - "--exclude=workers/caller-worker/dist/"
+          - "--exclude=workers/inference-worker/.venv/"
+          - "--exclude=workers/inference-worker/__pycache__/"
+          - "--exclude=data/"
+      become: false
+
+    - name: Create iii state directory
+      ansible.builtin.file:
+        path: "{{ quickstart_dir }}/data"
+        state: directory
+        owner: "{{ service_user }}"
+        group: "{{ service_group }}"
+        mode: "0755"
+
+    - name: Install caller worker dependencies
+      ansible.builtin.command: npm install
+      args:
+        chdir: "{{ quickstart_dir }}/workers/caller-worker"
+      become_user: "{{ service_user }}"
+
+    - name: Build caller worker
+      ansible.builtin.command: npm run build
+      args:
+        chdir: "{{ quickstart_dir }}/workers/caller-worker"
+      become_user: "{{ service_user }}"
+
+    - name: Write caller worker environment
+      ansible.builtin.template:
+        src: caller-worker.env.j2
+        dest: /etc/alchemyst/caller-worker.env
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Install iii engine systemd unit
+      ansible.builtin.copy:
+        src: ../systemd/alchemyst-iii-engine.service
+        dest: /etc/systemd/system/alchemyst-iii-engine.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Install caller worker systemd unit
+      ansible.builtin.copy:
+        src: ../systemd/alchemyst-caller-worker.service
+        dest: /etc/systemd/system/alchemyst-caller-worker.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Start iii engine
+      ansible.builtin.systemd:
+        name: alchemyst-iii-engine
+        enabled: true
+        state: restarted
+        daemon_reload: true
+
+    - name: Wait for iii engine WebSocket bridge
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 49134
+        timeout: 90
+
+    - name: Start caller worker
+      ansible.builtin.systemd:
+        name: alchemyst-caller-worker
+        enabled: true
+        state: restarted
+
+    - name: Wait for private HTTP trigger port
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 3111
+        timeout: 90
+
+- name: Configure private inference worker
+  hosts: inference_worker
+  become: true
+  tasks:
+    - name: Sync quickstart project
+      ansible.posix.synchronize:
+        src: ../quickstart/
+        dest: "{{ quickstart_dir }}/"
+        delete: true
+        use_ssh_args: true
+        owner: false
+        group: false
+        rsync_opts:
+          - "--exclude=workers/caller-worker/node_modules/"
+          - "--exclude=workers/caller-worker/dist/"
+          - "--exclude=workers/inference-worker/.venv/"
+          - "--exclude=workers/inference-worker/__pycache__/"
+          - "--exclude=data/"
+      become: false
+
+    - name: Create Hugging Face cache directory
+      ansible.builtin.file:
+        path: "{{ app_root }}/hf-cache"
+        state: directory
+        owner: "{{ service_user }}"
+        group: "{{ service_group }}"
+        mode: "0755"
+
+    - name: Create Python virtual environment
+      ansible.builtin.command: python3 -m venv .venv
+      args:
+        chdir: "{{ quickstart_dir }}/workers/inference-worker"
+        creates: "{{ quickstart_dir }}/workers/inference-worker/.venv/bin/python"
+      become_user: "{{ service_user }}"
+
+    - name: Upgrade pip
+      ansible.builtin.command: .venv/bin/pip install --upgrade pip
+      args:
+        chdir: "{{ quickstart_dir }}/workers/inference-worker"
+      become_user: "{{ service_user }}"
+
+    - name: Install inference worker dependencies
+      ansible.builtin.command: .venv/bin/pip install -r requirements.txt
+      args:
+        chdir: "{{ quickstart_dir }}/workers/inference-worker"
+      become_user: "{{ service_user }}"
+
+    - name: Write inference worker environment
+      ansible.builtin.template:
+        src: inference-worker.env.j2
+        dest: /etc/alchemyst/inference-worker.env
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Install inference worker systemd unit
+      ansible.builtin.copy:
+        src: ../systemd/alchemyst-inference-worker.service
+        dest: /etc/systemd/system/alchemyst-inference-worker.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Start inference worker
+      ansible.builtin.systemd:
+        name: alchemyst-inference-worker
+        enabled: true
+        state: restarted
+        daemon_reload: true
+
+- name: Configure public API gateway
+  hosts: api_gateway
+  become: true
+  tasks:
+    - name: Install Nginx
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+        update_cache: true
+
+    - name: Install reverse proxy configuration
+      ansible.builtin.template:
+        src: alchemyst-api.conf.j2
+        dest: /etc/nginx/sites-available/alchemyst-api.conf
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Enable reverse proxy site
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/alchemyst-api.conf
+        dest: /etc/nginx/sites-enabled/alchemyst-api.conf
+        state: link
+
+    - name: Disable default Nginx site
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+
+    - name: Validate Nginx configuration
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    - name: Restart Nginx
+      ansible.builtin.systemd:
+        name: nginx
+        enabled: true
+        state: restarted

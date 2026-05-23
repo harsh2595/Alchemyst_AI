@@ -1,0 +1,18 @@
+[Unit]
+Description=Alchemyst Python inference worker
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/alchemyst/quickstart/workers/inference-worker
+EnvironmentFile=/etc/alchemyst/inference-worker.env
+ExecStart=/opt/alchemyst/quickstart/workers/inference-worker/.venv/bin/python inference_worker.py
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

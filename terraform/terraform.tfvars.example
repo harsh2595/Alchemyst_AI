@@ -1,0 +1,18 @@
+# Copy this file to terraform.tfvars if you want to override script defaults.
+
+aws_region = "ap-south-1"
+
+# Tighten these before submitting or demoing from a known network.
+allowed_http_cidr = "0.0.0.0/0"
+allowed_ssh_cidr  = "0.0.0.0/0"
+
+# The private inference worker downloads packages/model files through this NAT.
+# NAT gateways have hourly and data processing costs.
+create_nat_gateway = true
+
+api_instance_type       = "t3.micro"
+caller_instance_type    = "t3.small"
+inference_instance_type = "t3.large"
+
+create_key_pair = true
+public_key_path = "../.ssh/alchemyst-devops-key.pub"

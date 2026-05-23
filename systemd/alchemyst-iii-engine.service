@@ -1,0 +1,18 @@
+[Unit]
+Description=Alchemyst iii engine
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/alchemyst/quickstart
+Environment=RUST_LOG=info
+ExecStart=/usr/local/bin/iii --config /opt/alchemyst/quickstart/config.yaml
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
